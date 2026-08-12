@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<!-- iPad "Add to Home Screen" runs this full-screen with no Safari chrome -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✅</text></svg>">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Check-In">
+<title>Visitor Check-In</title>
+<style>
+  :root {
+    --brand: #006B3F;        /* header colour — swap for your exact brand green */
+    --brand-dark: #00532F;
+    --header-h: 64px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    font-family: -apple-system, "Segoe UI", Arial, sans-serif;
+    background: #f2f2f2;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;   /* kills double-tap zoom */
+  }
+  .wrap { display: flex; flex-direction: column; height: 100%; }
+
+  header {
+    flex: 0 0 auto;
+    min-height: var(--header-h);
+    padding: calc(env(safe-area-inset-top, 0px) + 10px) 20px 10px;
+    background: var(--brand);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  header h1 { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.2px; }
+
+  #resetBtn {
+    flex: 0 0 auto;
+    font: inherit;
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--brand);
+    background: #fff;
+    border: none;
+    border-radius: 12px;
+    padding: 12px 22px;
+    min-height: 48px;
+    cursor: pointer;
+  }
+  #resetBtn:active { background: #d8e9df; }
+
+  #formFrame {
+    flex: 1 1 auto;
+    width: 100%;
+    border: none;
+    background: #fff;
+  }
+
+  /* "Still there?" overlay */
+  #overlay {
+    position: fixed;
+    inset: 0;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    background: rgba(0, 40, 24, 0.93);
+    color: #fff;
+    text-align: center;
+    padding: 40px;
+    z-index: 10;
+  }
+  #overlay.show { display: flex; }
+  #overlay .big { font-size: 2.2rem; font-weight: 700; }
+  #overlay .sub { font-size: 1.3rem; opacity: 0.9; }
+  #overlay .count {
+    font-size: 3.5rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    border: 4px solid rgba(255,255,255,0.6);
+    border-radius: 50%;
+    width: 110px;
+    height: 110px;
+    line-height: 102px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 id="kioskTitle">Visitor Check-In</h1>
+    <button id="resetBtn" type="button">↻&nbsp; Next visitor</button>
+  </header>
+  <iframe id="formFrame" title="Check-in form" allow="fullscreen"></iframe>
+</div>
+
+<div id="overlay">
+  <div class="big">Still there?</div>
+  <div class="sub">Tap anywhere to keep going</div>
+  <div class="count" id="count"></div>
+  <div class="sub">The form will reset for the next visitor.</div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ============================== CONFIG ==============================
+     idle / warn can also be overridden from the URL for testing,
+     e.g.  checkin-kiosk.html?idle=0.1&warn=5   (idle is in minutes)   */
+  var qs = new URLSearchParams(location.search);
+  var CONFIG = {
+    formUrl:
+      "https://forms.cloud.microsoft/Pages/ResponsePage.aspx" +
+      "?id=pKe7SUtCcECnDohundfK71POlrLxJUBFlyiX8YEgRmxUQURHWDJHUVZWNVNLTEw2UzRLRVNOUDRaTiQlQCN0PWcu" +
+      "&embed=true",
+    title: "Visitor Check-In",          // header text
+    idleMinutes: parseFloat(qs.get("idle")) || 4,   // quiet time before the warning appears
+    warnSeconds: parseFloat(qs.get("warn")) || 25   // warning countdown before reset
+  };
+  /* ==================================================================== */
+
+  var frame = document.getElementById("formFrame");
+  var overlay = document.getElementById("overlay");
+  var countEl = document.getElementById("count");
+  document.getElementById("kioskTitle").textContent = CONFIG.title;
+  document.title = CONFIG.title;
+  frame.src = CONFIG.formUrl;
+
+  function resetKiosk() {
+    // Full page reload: fresh form, fresh timers, no memory build-up.
+    location.reload();
+  }
+  document.getElementById("resetBtn").addEventListener("click", resetKiosk);
+
+  /* ---- Idle handling ----
+     Touches inside a cross-origin iframe are invisible to this page, so we
+     treat "focus moved into the iframe" (window blur) as the activity
+     signal. A freshly loaded form runs NO timer — a blank form can sit
+     idle forever. The countdown only arms once someone starts using it. */
+  var sessionTimer = null;
+  var warnInterval = null;
+
+  function armSession() {
+    if (overlay.classList.contains("show")) return; // overlay has its own clock
+    clearTimeout(sessionTimer);
+    sessionTimer = setTimeout(showWarning, CONFIG.idleMinutes * 60 * 1000);
+  }
+
+  function showWarning() {
+    var remaining = Math.round(CONFIG.warnSeconds);
+    countEl.textContent = remaining;
+    overlay.classList.add("show");
+    warnInterval = setInterval(function () {
+      remaining -= 1;
+      countEl.textContent = remaining;
+      if (remaining <= 0) {
+        clearInterval(warnInterval);
+        resetKiosk();
+      }
+    }, 1000);
+  }
+
+  overlay.addEventListener("pointerdown", function (e) {
+    e.preventDefault();
+    clearInterval(warnInterval);
+    overlay.classList.remove("show");
+    window.focus();   // pull focus back so the next iframe tap re-arms us
+    armSession();
+  });
+
+  // Focus entering the iframe = visitor is using the form.
+  window.addEventListener("blur", armSession);
+  // Taps on our own chrome count as activity too.
+  document.addEventListener("pointerdown", armSession, { passive: true });
+  // Backup: some iframe taps don't fire blur — poll the active element.
+  setInterval(function () {
+    if (document.activeElement === frame && sessionTimer === null) armSession();
+  }, 1000);
+})();
+</script>
+</body>
+</html>
